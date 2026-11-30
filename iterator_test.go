@@ -275,6 +275,17 @@ func TestIterator(t *testing.T) {
 		require.ErrorIs(t, err, readErr)
 	})
 
+	t.Run("windows-1252 characters", func(t *testing.T) {
+		// NewReader decodes windows-1252 into UTF-8, so the iterator must too.
+		where := filepath.Join("test", "testdata", "nonascii.ach")
+		opts := &ValidateOpts{SkipAll: true}
+
+		file := openFile(t, where, opts)
+		iter := iteratorFromFile(t, where, opts)
+
+		ensureFileEqualsIterator(t, file, iter)
+	})
+
 	t.Run("fixed-width file", func(t *testing.T) {
 		where := filepath.Join("test", "testdata", "ppd-debit-fixedLength.ach")
 

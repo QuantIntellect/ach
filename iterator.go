@@ -27,6 +27,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/moov-io/base"
+
+	"golang.org/x/net/html/charset"
 )
 
 // Iterator provides a way to read an ACH file one entry at a time without loading the entire file into memory.
@@ -36,6 +38,7 @@ type Iterator struct {
 	reader     *Reader
 	scanner    *bufio.Scanner
 	cachedLine string
+	err        error // set when the input can't be read
 }
 
 // NewIterator creates a new Iterator for reading ACH files from the provided io.Reader.
@@ -44,13 +47,20 @@ func NewIterator(r io.Reader) *Iterator {
 	reader := NewReader(strings.NewReader("")) // the input is not used, we rely on .readLine()
 	reader.skipBatchAccumulation = true        // don't call .AddBatch(..)
 
-	scanner := bufio.NewScanner(r)
-	scanner.Split(scanRecords)
-
 	out := &Iterator{
-		reader:  reader,
-		scanner: scanner,
+		reader: reader,
 	}
+
+	// charset.Reader decodes windows-1252 into UTF-8, as in NewReader.
+	rr, err := charset.NewReader(r, "text/plain")
+	if err != nil {
+		if err != io.EOF && err != io.ErrUnexpectedEOF {
+			out.err = err
+		}
+		rr = strings.NewReader("")
+	}
+	out.scanner = bufio.NewScanner(rr)
+	out.scanner.Split(scanRecords)
 	return out
 }
 
@@ -146,6 +156,10 @@ func (i *Iterator) GetControl() *FileControl {
 // Returns an error if the file is malformed or if the max lines limit is exceeded.
 // IAT entries are not currently supported.
 func (i *Iterator) NextEntry() (*BatchHeader, *EntryDetail, error) {
+	if i.err != nil {
+		return nil, nil, i.err
+	}
+
 start:
 	// Read the file one line at a time
 	line := i.cachedLine
