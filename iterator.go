@@ -23,6 +23,7 @@ import (
 	"io"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/moov-io/base"
 )
@@ -42,11 +43,43 @@ func NewIterator(r io.Reader) *Iterator {
 	reader := NewReader(strings.NewReader("")) // the input is not used, we rely on .readLine()
 	reader.skipBatchAccumulation = true        // don't call .AddBatch(..)
 
+	scanner := bufio.NewScanner(r)
+	scanner.Split(scanRecords)
+
 	out := &Iterator{
 		reader:  reader,
-		scanner: bufio.NewScanner(r),
+		scanner: scanner,
 	}
 	return out
+}
+
+// scanRecords splits the input the way Reader.Read does: a record ends at a line break or
+// after RecordLength characters. So a file without line breaks is read one record at a time,
+// and no record is longer than RecordLength. Line breaks between records are skipped.
+func scanRecords(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	start := 0
+	for start < len(data) && (data[start] == '\n' || data[start] == '\r') {
+		start++
+	}
+	runes := 0
+	for i := start; i < len(data); {
+		if data[i] == '\n' || data[i] == '\r' {
+			return i + 1, data[start:i], nil
+		}
+		if !atEOF && !utf8.FullRune(data[i:]) {
+			break // read more input to decode this character
+		}
+		_, size := utf8.DecodeRune(data[i:])
+		i += size
+		runes++
+		if runes == RecordLength {
+			return i, data[start:i], nil
+		}
+	}
+	if atEOF && start < len(data) {
+		return len(data), data[start:], nil
+	}
+	return start, nil, nil
 }
 
 // SetValidation configures validation options for the iterator's internal reader.
